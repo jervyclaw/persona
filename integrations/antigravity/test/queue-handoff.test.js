@@ -1396,6 +1396,34 @@ test('uses runner.activeEffort before stale stored effort for steer eligibility'
   await until('session settles', () => fx.row()?.status !== 'working', SLOW)
 })
 
+test('buffers a matching steer during the first MCP resume and sends it after verification', async t => {
+  const fx = await startFixture(t, { confirmMcp: true }, { verifyPersonaMcp: true })
+  await fx.n.peer.call('session.start', { cwd: fx.dir, assistant: true })
+  const send = (text, steer) => fx.n.peer.call('session.send', {
+    session_id: fx.pid, assistant: true, text, steer, client_msg_id: text,
+  })
+  const { promise, resolve } = Promise.withResolvers()
+  const load = AgyAcpClient.prototype.ensureSessionLoaded
+  const blocked = t.mock.method(AgyAcpClient.prototype, 'ensureSessionLoaded', async function (...args) {
+    await promise
+    return load.apply(this, args)
+  })
+  const first = send('Start')
+  let steer
+  try {
+    await until('session setup before MCP attaches', () => blocked.mock.callCount() > 0)
+    steer = await send('Interject', true)
+  } finally {
+    resolve()
+    await first
+  }
+  assert.deepEqual(steer, { ok: true })
+  const prompts = () => fx.calls().filter(call => call.method === 'session/prompt')
+  await until('both prompts without waiting for the first reply', () => prompts().length === 2)
+  assert.deepEqual(prompts().map(call => call.params.prompt[0].text), ['Start', 'Interject'])
+  fx.pushUpdate({ end: true })
+})
+
 test('buffers steer: true arriving during runSetup and steers immediately once acp.prompt begins', async (t) => {
   const fx = await startFixture(t)
   await fx.n.peer.call('session.start', {

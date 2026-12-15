@@ -995,13 +995,14 @@ function mapTranscriptItemsOpts(rawId,transcript,{full=!1,includeMedia=!0,captur
   }
   const released = turn => turn?.yielded || turn?.bgSettledIndex !== undefined;
   function steerEligible(rawId, runner, entry) {
+    // Setup can buffer input before MCP attaches. Check it again when the buffer drains.
     return !runner.turn?.cancelled && !cancelling.has(rawId) && !permissionAsks.get(rawId)?.size &&
       !isCompactCommand(cleanUserText(entry.params.text || "")) && optionsMatchActiveTurn(rawId, runner, entry) &&
-      !runner.acp?.mcpPromptIssue?.(rawId);
+      (!runner.nativePrompt || !runner.acp?.mcpPromptIssue?.(rawId));
   }
   function handoffEligible(rawId, runner, entry) {
     return !entry.steerFailed && runner.acp === acpOf(rawId) && runner.acp.isSessionLoaded(rawId) &&
-      !runner.acp?.mcpPromptIssue?.(rawId) && steerEligible(rawId, runner, entry);
+      steerEligible(rawId, runner, entry);
   }
   // Only the companion sees both queue edits and the exact ACP write boundary. A successful
   // send receipt upstream does not own the payload once this runtime answers queued:true.
@@ -4527,7 +4528,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
       runner.setupPending = false;
       const buffered = runner.pendingSteers.splice(0);
       for (const [index, entry] of buffered.entries()) {
-        if (!optionsMatchActiveTurn(rawId, runner, entry)) {
+        if (!steerEligible(rawId, runner, entry)) {
           queuedTurns.set(pid, buffered.slice(index).concat(queuedTurns.get(pid) ?? []));
           rt.sessionsChanged(0);
           break;
